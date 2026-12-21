@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "iec104_socket.h"
+
 #include "odkfw_software_channel_plugin.h"
 
 #include <atomic>
@@ -165,8 +167,8 @@ private:
     std::uint16_t m_tx_sequence = 0;
     std::uint16_t m_rx_sequence = 0;
 
-    int m_listen_socket = -1;
-    int m_client_socket = -1;
+    iec104_socket::Handle m_listen_socket = iec104_socket::INVALID_HANDLE;
+    iec104_socket::Handle m_client_socket = iec104_socket::INVALID_HANDLE;
 
     std::vector<std::uint8_t> m_rx_buffer;
     std::chrono::steady_clock::time_point m_next_send_allowed = std::chrono::steady_clock::now();

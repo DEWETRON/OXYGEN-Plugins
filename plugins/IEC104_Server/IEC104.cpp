@@ -7,12 +7,6 @@
 #include "odkapi_utils.h"
 #include "odkfw_properties.h"
 
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <WinSock2.h>
-#include <WS2tcpip.h>
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -23,8 +17,6 @@
 #include <limits>
 #include <sstream>
 #include <string>
-
-#pragma comment(lib, "Ws2_32.lib")
 
 // Manifest constains necessary metadata for oxygen plugins
 //   OxygenPlugin.name: unique plugin identifier; please use your (company) name to avoid name conflicts. This name is also used as a prefix in all custom config item keys.
@@ -103,24 +95,6 @@ namespace
     constexpr std::uint8_t U_TESTFR_CON = 0x83;
 
     constexpr std::uint8_t QDS_INVALID = 0x80;
-
-    bool startupWinsock()
-    {
-        static bool initialized = false;
-        static std::mutex init_mutex;
-
-        std::lock_guard<std::mutex> lock(init_mutex);
-        if (!initialized)
-        {
-            WSADATA wsa_data{};
-            if (WSAStartup(MAKEWORD(2, 2), &wsa_data) != 0)
-            {
-                return false;
-            }
-            initialized = true;
-        }
-        return true;
-    }
 
     template <typename T>
     std::shared_ptr<T> getPropertyAs(const PluginChannelPtr& channel, const std::string& key)
@@ -882,9 +856,9 @@ void IEC104_Instance::startServer()
         m_server_thread.join();
     }
 
-    if (!startupWinsock())
+    if (!iec104_socket::initialize())
     {
-        setServerError("Server error: WSAStartup failed");
+        setServerError("Server error: socket initialization failed");
         return;
     }
 
@@ -905,47 +879,46 @@ void IEC104_Instance::stopServer()
 
 void IEC104_Instance::serverThreadMain()
 {
-    m_listen_socket = static_cast<int>(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
-    if (m_listen_socket < 0)
+    m_listen_socket = iec104_socket::create();
+    if (m_listen_socket == iec104_socket::INVALID_HANDLE)
     {
         setServerError("Server error: socket creation failed");
         m_running = false;
         return;
     }
 
-    u_long non_blocking = 1;
-    ioctlsocket(static_cast<SOCKET>(m_listen_socket), FIONBIO, &non_blocking);
+    iec104_socket::setNonBlocking(m_listen_socket);
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<u_short>(m_port));
+    addr.sin_port = htons(static_cast<std::uint16_t>(m_port));
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
-    if (::bind(static_cast<SOCKET>(m_listen_socket), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0)
+    if (iec104_socket::bind(m_listen_socket, addr) != 0)
     {
-        const int wsa_error = WSAGetLastError();
-        if (wsa_error == WSAEADDRINUSE)
+        const int socket_error = iec104_socket::lastError();
+        if (iec104_socket::isAddressInUse(socket_error))
         {
             setServerError("Server error: Port " + std::to_string(m_port) + " already in use");
         }
         else
         {
-            setServerError("Server error: bind failed (WSA " + std::to_string(wsa_error) + ")");
+            setServerError("Server error: bind failed (socket " + std::to_string(socket_error) + ")");
         }
 
-        closesocket(static_cast<SOCKET>(m_listen_socket));
-        m_listen_socket = -1;
+        iec104_socket::close(m_listen_socket);
+        m_listen_socket = iec104_socket::INVALID_HANDLE;
         m_running = false;
         return;
     }
 
-    if (::listen(static_cast<SOCKET>(m_listen_socket), 1) != 0)
+    if (iec104_socket::listen(m_listen_socket) != 0)
     {
-        const int wsa_error = WSAGetLastError();
-        setServerError("Server error: listen failed (WSA " + std::to_string(wsa_error) + ")");
+        const int socket_error = iec104_socket::lastError();
+        setServerError("Server error: listen failed (socket " + std::to_string(socket_error) + ")");
 
-        closesocket(static_cast<SOCKET>(m_listen_socket));
-        m_listen_socket = -1;
+        iec104_socket::close(m_listen_socket);
+        m_listen_socket = iec104_socket::INVALID_HANDLE;
         m_running = false;
         return;
     }
@@ -1002,31 +975,26 @@ void IEC104_Instance::serverThreadMain()
 
     closeClient();
 
-    if (m_listen_socket >= 0)
+    if (m_listen_socket != iec104_socket::INVALID_HANDLE)
     {
-        closesocket(static_cast<SOCKET>(m_listen_socket));
-        m_listen_socket = -1;
+        iec104_socket::close(m_listen_socket);
+        m_listen_socket = iec104_socket::INVALID_HANDLE;
     }
 }
 
 bool IEC104_Instance::tryAcceptClient()
 {
     sockaddr_in client_addr{};
-    int len = sizeof(client_addr);
-    const SOCKET accepted = ::accept(
-        static_cast<SOCKET>(m_listen_socket),
-        reinterpret_cast<sockaddr*>(&client_addr),
-        &len);
+    const auto accepted = iec104_socket::accept(m_listen_socket, client_addr);
 
-    if (accepted == INVALID_SOCKET)
+    if (accepted == iec104_socket::INVALID_HANDLE)
     {
         return false;
     }
 
-    u_long non_blocking = 1;
-    ioctlsocket(accepted, FIONBIO, &non_blocking);
+    iec104_socket::setNonBlocking(accepted);
 
-    m_client_socket = static_cast<int>(accepted);
+    m_client_socket = accepted;
     m_client_connected = true;
     m_data_transfer_active = false;
     m_tx_sequence = 0;
@@ -1037,10 +1005,10 @@ bool IEC104_Instance::tryAcceptClient()
 
 void IEC104_Instance::closeClient()
 {
-    if (m_client_socket >= 0)
+    if (m_client_socket != iec104_socket::INVALID_HANDLE)
     {
-        closesocket(static_cast<SOCKET>(m_client_socket));
-        m_client_socket = -1;
+        iec104_socket::close(m_client_socket);
+        m_client_socket = iec104_socket::INVALID_HANDLE;
     }
 
     m_client_connected = false;
@@ -1050,7 +1018,7 @@ void IEC104_Instance::closeClient()
 
 bool IEC104_Instance::sendBytes(const std::uint8_t* data, std::size_t size)
 {
-    if (!m_client_connected || m_client_socket < 0 || !data || size == 0)
+    if (!m_client_connected || m_client_socket == iec104_socket::INVALID_HANDLE || !data || size == 0)
     {
         return false;
     }
@@ -1058,11 +1026,10 @@ bool IEC104_Instance::sendBytes(const std::uint8_t* data, std::size_t size)
     std::size_t sent_total = 0;
     while (sent_total < size)
     {
-        const int sent = ::send(
-            static_cast<SOCKET>(m_client_socket),
+        const int sent = iec104_socket::send(
+            m_client_socket,
             reinterpret_cast<const char*>(data + sent_total),
-            static_cast<int>(size - sent_total),
-            0);
+            static_cast<int>(size - sent_total));
 
         if (sent <= 0)
         {
@@ -1077,27 +1044,18 @@ bool IEC104_Instance::sendBytes(const std::uint8_t* data, std::size_t size)
 
 void IEC104_Instance::receiveFrames()
 {
-    if (!m_client_connected || m_client_socket < 0)
+    if (!m_client_connected || m_client_socket == iec104_socket::INVALID_HANDLE)
     {
         return;
     }
 
-    fd_set read_set{};
-    FD_ZERO(&read_set);
-    FD_SET(static_cast<SOCKET>(m_client_socket), &read_set);
-
-    timeval tv{};
-    tv.tv_sec = 0;
-    tv.tv_usec = 0;
-
-    const int ready = ::select(0, &read_set, nullptr, nullptr, &tv);
-    if (ready <= 0 || !FD_ISSET(static_cast<SOCKET>(m_client_socket), &read_set))
+    if (!iec104_socket::isReadable(m_client_socket))
     {
         return;
     }
 
     std::uint8_t temp[2048];
-    const int recv_len = ::recv(static_cast<SOCKET>(m_client_socket), reinterpret_cast<char*>(temp), static_cast<int>(sizeof(temp)), 0);
+    const int recv_len = iec104_socket::receive(m_client_socket, reinterpret_cast<char*>(temp), static_cast<int>(sizeof(temp)));
     if (recv_len <= 0)
     {
         closeClient();

@@ -23,6 +23,7 @@ set(SOURCE_FILES
   IEC104.cpp
   IEC104.h
   iec104_logic.h
+  iec104_socket.h
 )
 source_group("Source Files" FILES ${SOURCE_FILES})
 
@@ -32,8 +33,11 @@ add_library(${LIBNAME} SHARED
 
 target_link_libraries(${LIBNAME}
   odk_framework
-  ws2_32
 )
+
+if(WIN32)
+  target_link_libraries(${LIBNAME} ws2_32)
+endif()
 
 SetPluginOutputOptions(${LIBNAME})
 

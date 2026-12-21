@@ -28,7 +28,6 @@ Status: **sample** shows how to build a plugin; **experimental** may change or b
 | Compiler | `g++` | *Build Tools for Visual Studio 2022* with "Desktop development with C++" |
 | Build tools | `cmake` (3.21 or newer), `ninja-build`, `git` | CMake (3.21 or newer, on the `PATH`), Git |
 | Qt resource compiler | `qtbase5-dev` | see below |
-| Unit tests | `libboost-test-dev` | Boost headers; set `BOOST_ROOT` to their folder |
 
 [Visual Studio Code](https://code.visualstudio.com/) (VS Code) is the editor this repository is
 set up for, on both systems: it is free and coding agents integrate well with it. VS Code does
@@ -59,8 +58,8 @@ git clone --recurse-submodules https://github.com/DEWETRON/OXYGEN-Plugins.git
 5. **Git:** use the Source Control view for commits, pushes and pulls. If CMake warns about the
    ODK version, run `git submodule update --init` in the integrated terminal.
 
-On Windows, set `SDK_QT_PATH` and `BOOST_ROOT` before you start VS Code, and restart it after
-changing them.
+On Windows, set `SDK_QT_PATH` before you start VS Code, and restart it after
+changing it.
 
 ### With a coding agent
 

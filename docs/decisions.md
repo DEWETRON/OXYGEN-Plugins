@@ -42,3 +42,12 @@ the end; mark replaced ones as superseded.
 - **Consequence:** anyone with write access can merge their own change without a second person
   looking at it. CI does not recognise confidential content, so check it before pushing.
 - **Revisit when:** there are enough maintainers to review each other.
+
+## R7: Unit tests use a small own header, not Boost.Test
+
+- **What:** tests include `cmake/mini_test.h` (`TEST_CASE`, `CHECK`, `CHECK_EQUAL`, `CHECK_LT`,
+  `CHECK_GT`). No external test framework is needed.
+- **Why:** the tests used five Boost.Test macros, while Boost needs a large download on Windows.
+- **Consequence:** no test discovery, fixtures or floating-point tolerance checks. Add them to
+  the header when a plugin needs them, or revisit this decision.
+- **Revisit when:** tests need more than the header offers.
